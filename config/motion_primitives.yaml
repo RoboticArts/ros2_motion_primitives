@@ -1,0 +1,6 @@
+motion_primitives_node:
+  ros__parameters:
+    cmd_vel: "cmd_vel"
+    odom: "odom"
+    odom_frame_id: "odom"
+    base_frame_id: "base_link"

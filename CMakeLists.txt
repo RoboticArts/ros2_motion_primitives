@@ -11,6 +11,10 @@ find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(motion_primitives_msgs REQUIRED)
+find_package(control_toolbox REQUIRED)
 
 include_directories(include)
 
@@ -24,6 +28,10 @@ ament_target_dependencies(motion_primitives
   rclcpp_lifecycle
   nav_msgs
   geometry_msgs
+  tf2_ros
+  tf2_geometry_msgs
+  motion_primitives_msgs
+  control_toolbox
 )
 
 install(TARGETS

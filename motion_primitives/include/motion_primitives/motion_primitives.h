@@ -1,3 +1,20 @@
+// Copyright (C) 2025, Robotic Arts
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// Author: Robert Vasquez Zavaleta
+
 #ifndef MOTION_PRIMITIVES__MOTION_PRIMITIVES_H_
 #define MOTION_PRIMITIVES__MOTION_PRIMITIVES_H_
 
@@ -55,8 +72,6 @@ private:
 
   std::string cmd_vel_topic_;
   std::string odom_topic_;
-  std::string base_frame_id_;
-  std::string odom_frame_id_;
   double update_rate_;
   std::unique_ptr<control_toolbox::Pid> pid_;
   motion_primitives_msgs::msg::State state_;
@@ -76,7 +91,7 @@ private:
   void print_transform();
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg);
   void publish_cmd_vel(float x, float y, float theta);
-  void publish_state(double setpoint, double input, double output);
+  void publish_state(uint8_t type, double setpoint, double input, double output);
   double pid_control(double error);
 
 

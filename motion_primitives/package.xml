@@ -1,11 +1,11 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>ros2_motion_primitives</name>
-  <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="roboticarts1@gmail.com">robert</maintainer>
-  <license>TODO: License declaration</license>
+  <name>motion_primitives</name>
+  <version>0.1.0</version>
+  <description>Package to perform motion primitives such as move or turn</description>
+  <maintainer email="roboticarts1@gmail.com">Robert Vasquez Zavaleta</maintainer>
+  <license>GPL-3.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
@@ -17,9 +17,6 @@
   <depend>tf2_geometry_msgs</depend>
   <depend>motion_primitives_msgs</depend>
   <depend>control_toolbox</depend>
-
-  <test_depend>ament_lint_auto</test_depend>
-  <test_depend>ament_lint_common</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

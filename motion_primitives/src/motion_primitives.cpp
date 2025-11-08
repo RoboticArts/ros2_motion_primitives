@@ -1,4 +1,21 @@
-#include "ros2_motion_primitives/motion_primitives.h"
+// Copyright (C) 2025, Robotic Arts
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <https://www.gnu.org/licenses/>.
+//
+// Author: Robert Vasquez Zavaleta
+
+#include "motion_primitives/motion_primitives.h"
 
 using CallbackReturn =
   rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
@@ -9,8 +26,6 @@ MotionPrimitives::MotionPrimitives(const rclcpp::NodeOptions & options):
 {
   this->declare_parameter<std::string>("cmd_vel", "cmd_vel");
   this->declare_parameter<std::string>("odom", "odom");
-  this->declare_parameter<std::string>("base_frame_id", "base_link");
-  this->declare_parameter<std::string>("odom_frame_id", "odom");
   this->declare_parameter<double>("update_rate", 20.0);
   this->declare_parameter<double>("pid.kp", 1.0);
   this->declare_parameter<double>("pid.ki", 0.0);
@@ -25,8 +40,6 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
 
   this->get_parameter("cmd_vel", cmd_vel_topic_);
   this->get_parameter("odom", odom_topic_);
-  this->get_parameter("base_frame_id", base_frame_id_);
-  this->get_parameter("odom_frame_id", odom_frame_id_);
   this->get_parameter("update_rate", update_rate_);
   this->get_parameter("pid.kp", kp_);
   this->get_parameter("pid.ki", ki_);
@@ -37,8 +50,6 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
   RCLCPP_INFO(get_logger(), "Parameters loaded:");
   RCLCPP_INFO(get_logger(), "  cmd_vel: %s", cmd_vel_topic_.c_str());
   RCLCPP_INFO(get_logger(), "  odom: %s", odom_topic_.c_str());
-  RCLCPP_INFO(get_logger(), "  odom_frame_id: %s", odom_frame_id_.c_str());
-  RCLCPP_INFO(get_logger(), "  base_frame_id: %s", base_frame_id_.c_str());
   RCLCPP_INFO(get_logger(), "  update_rate: %2.f", update_rate_);
   RCLCPP_INFO(get_logger(), "  pid.kp: %2.f", kp_);
   RCLCPP_INFO(get_logger(), "  pid.ki: %2.f", ki_);
@@ -48,11 +59,11 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
 
   is_active_ = false;
 
-  // Command velocity publsiher
+  // Command velocity publisher
   cmd_vel_pub_ = this->create_publisher<geometry_msgs::msg::TwistStamped>(cmd_vel_topic_, 10);
   
-  // PID state publsiher
-  state_pub_ = this->create_publisher<motion_primitives_msgs::msg::State>("state", 10);
+  // PID state publisher. Topic name relative to node name
+  state_pub_ = this->create_publisher<motion_primitives_msgs::msg::State>("~/state", 10);
 
   // Odom subscriber
   odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
@@ -62,7 +73,7 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
   // Action server
   action_server_ = rclcpp_action::create_server<Move>(
       this->shared_from_this(),
-      "move_action",
+      "move",
       std::bind(&MotionPrimitives::handle_goal, this, std::placeholders::_1, std::placeholders::_2),
       std::bind(&MotionPrimitives::handle_cancel, this,std::placeholders::_1),
       std::bind(&MotionPrimitives::handle_accepted, this, std::placeholders::_1)
@@ -90,9 +101,6 @@ CallbackReturn MotionPrimitives::on_activate(const rclcpp_lifecycle::State &)
 {
   is_active_ = true;
   RCLCPP_INFO(get_logger(), "on_activate() called");
-
-
-  //pid_.initialize(kp_, ki_, kd_, 0.0, 0.0, control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION);
 
   timer_ = this->create_wall_timer(
     std::chrono::milliseconds(500),
@@ -162,28 +170,6 @@ void MotionPrimitives::odom_callback(const nav_msgs::msg::Odometry::SharedPtr ms
   }
 }
 
-void MotionPrimitives::print_transform()
-{
-
-  if (tf_buffer_->canTransform(base_frame_id_, odom_frame_id_, tf2::TimePointZero)){
-    auto transformStamped = tf_buffer_->lookupTransform(
-        base_frame_id_, odom_frame_id_, tf2::TimePointZero);
-
-        double x = transformStamped.transform.translation.x;
-        double y = transformStamped.transform.translation.y;
-        double a = transformStamped.transform.rotation.y;
-
-        RCLCPP_INFO(get_logger(), "X: %f", x);
-        RCLCPP_INFO(get_logger(), "Y: %f", y);
-        RCLCPP_INFO(get_logger(), "A: %f", a);
-
-  } else {
-    RCLCPP_WARN(this->get_logger(), "TF not yet available between %s and %s",
-                base_frame_id_.c_str(), odom_frame_id_.c_str());
-  }
-
-}
-
   // Action Server: Handle goal
 
   rclcpp_action::GoalResponse MotionPrimitives::handle_goal(
@@ -237,6 +223,9 @@ void MotionPrimitives::print_transform()
   {
     auto feedback = std::make_shared<Move::Feedback>();
     auto result = std::make_shared<Move::Result>();
+
+    result->success = false;
+    result->message = "Goal not reached";
 
     rclcpp::Rate loop_rate(update_rate_);
     auto goal = goal_handle->get_goal();
@@ -313,18 +302,26 @@ void MotionPrimitives::print_transform()
         command[Move::Goal::Y],
         command[Move::Goal::THETA]);
 
-      publish_state(setpoint, input, command[axis]);
+      publish_state(axis, setpoint, input, command[axis]);
 
       // Monitoring
-      feedback->current = error;
+      feedback->remained = error;
+      feedback->traveled = input;
       goal_handle->publish_feedback(feedback);
-      RCLCPP_INFO(get_logger(), "Remaining distance: %f", error);
-      RCLCPP_INFO(get_logger(), "Traveled distance: %f", input);
-      
+
+      RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 100,
+        "Remaining distance: %f", error);
+      RCLCPP_DEBUG_THROTTLE(get_logger(), *get_clock(), 100,
+        "Traveled distance: %f", input);
+
       if (std::abs(error) < goal_tolerance[axis]) {
         // If robot is inside the tolerance goal, we register the time
         if ((this->now() - inside_since) > stable_time) {
           RCLCPP_INFO(get_logger(), "Goal stable for %.2f s", stable_time.seconds());
+          
+          result->success = true;
+          result->message = "Goal reached";
+
           break;  // Finish action
         }
       } else {
@@ -360,10 +357,11 @@ void MotionPrimitives::publish_cmd_vel(float x, float y, float theta)
 
 }
 
-void MotionPrimitives::publish_state(double setpoint, double input, double output){
+void MotionPrimitives::publish_state(uint8_t type, double setpoint, double input, double output){
 
   if (state_pub_ && state_pub_->is_activated()){
     auto msg = motion_primitives_msgs::msg::State();
+    msg.type = type;
     msg.setpoint = setpoint;
     msg.input = input;
     msg.output = output;
@@ -399,8 +397,5 @@ MotionPrimitives::on_parameter_change(const std::vector<rclcpp::Parameter> & par
 
 void MotionPrimitives::loop_callback()
 {
-
-  //print_transform();
-
 
 }

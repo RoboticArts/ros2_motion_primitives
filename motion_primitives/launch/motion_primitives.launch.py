@@ -57,6 +57,10 @@ def generate_launch_description():
         executable="motion_primitives",
         name="motion_primitives",
         parameters=[config, {'use_sim_time': use_sim}],
+        remappings=[
+            ('cmd_vel', 'cmd_vel'),
+            ('odom', 'odom'),
+        ]
     )
 
     lifecycle_manager_motion_primitives = Node(
@@ -68,10 +72,9 @@ def generate_launch_description():
                 {
                     'use_sim_time': use_sim,
                     'autostart': True,
-                    #'bond_timeout': 10.0, 
-                    'node_names': [
-                        'motion_primitives',
-                    ]
+                    'node_names': ['motion_primitives'],
+                    'bond_timeout': 10.0, 
+
                 }
             ]
         )

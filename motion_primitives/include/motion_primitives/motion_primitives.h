@@ -20,6 +20,7 @@
 
 #include <future>
 #include <mutex>
+#include <limits>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
@@ -76,6 +77,7 @@ private:
   std::unique_ptr<control_toolbox::Pid> pid_;
   motion_primitives_msgs::msg::State state_;
   double kp_, ki_, kd_;
+  double max_linear_speed_, min_linear_speed_, max_angular_speed_, min_angular_speed_;
   double xy_goal_tolerance_;
   double yaw_goal_tolerance_;
 
@@ -87,9 +89,12 @@ private:
   std::mutex action_mutex_;
   std::atomic_bool stop_requested_{false};
 
+  control_toolbox::AntiWindupStrategy strategy_;
+
   void loop_callback();
   void print_transform();
   void odom_callback(const nav_msgs::msg::Odometry::SharedPtr msg);
+  double apply_command_limit(double command, double error, uint8_t axis);
   void publish_cmd_vel(float x, float y, float theta);
   void publish_state(uint8_t type, double setpoint, double input, double output);
   double pid_control(double error);

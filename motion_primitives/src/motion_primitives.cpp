@@ -30,6 +30,10 @@ MotionPrimitives::MotionPrimitives(const rclcpp::NodeOptions & options):
   this->declare_parameter<double>("pid.kp", 1.0);
   this->declare_parameter<double>("pid.ki", 0.0);
   this->declare_parameter<double>("pid.kd", 0.0);
+  this->declare_parameter<double>("max_linear_speed", 0.3);
+  this->declare_parameter<double>("min_linear_speed", -0.3);
+  this->declare_parameter<double>("max_angular_speed", 0.6);
+  this->declare_parameter<double>("min_angular_speed", -0.6);
   this->declare_parameter<double>("xy_goal_tolerance", 0.01);
   this->declare_parameter<double>("yaw_goal_tolerance", 0.01);
   RCLCPP_INFO(get_logger(), "Lifecycle MotionPrimitives created");
@@ -44,6 +48,10 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
   this->get_parameter("pid.kp", kp_);
   this->get_parameter("pid.ki", ki_);
   this->get_parameter("pid.kd", kd_);
+  this->get_parameter("max_linear_speed", max_linear_speed_);
+  this->get_parameter("min_linear_speed", min_linear_speed_);
+  this->get_parameter("max_angular_speed", max_angular_speed_);
+  this->get_parameter("min_angular_speed", min_angular_speed_);
   this->get_parameter("xy_goal_tolerance", xy_goal_tolerance_);
   this->get_parameter("yaw_goal_tolerance", yaw_goal_tolerance_);
 
@@ -90,9 +98,11 @@ CallbackReturn MotionPrimitives::on_configure(const rclcpp_lifecycle::State &)
   odom_y = 0.0;
   odom_a = 0.0;
 
+  const double inf = std::numeric_limits<double>::infinity();
+  strategy_.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
+
   pid_ = std::make_unique<control_toolbox::Pid>(
-      kp_, ki_, kd_, 0.0, 0.0,
-      control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION);
+      kp_, ki_, kd_, inf, -inf, strategy_);
 
   return CallbackReturn::SUCCESS;
 }
@@ -192,6 +202,7 @@ void MotionPrimitives::odom_callback(const nav_msgs::msg::Odometry::SharedPtr ms
     const std::shared_ptr<rclcpp_action::ServerGoalHandle<Move>> goal_handle)
   {
     RCLCPP_INFO(get_logger(), "Cancel requested");
+    (void)goal_handle;
     std::scoped_lock lock(action_mutex_);
     stop_requested_ = true;
     return rclcpp_action::CancelResponse::ACCEPT;
@@ -231,9 +242,11 @@ void MotionPrimitives::odom_callback(const nav_msgs::msg::Odometry::SharedPtr ms
     auto goal = goal_handle->get_goal();
     double setpoint = goal->target;
     uint8_t axis = goal->type;
+    double speed = goal->speed;
     double input = 0.0;
     double error = setpoint - input;
     std::array<double, 3> command = {0.0, 0.0, 0.0};
+    std::array<double, 3> command_limited = {0.0, 0.0, 0.0};
     std::array<double,3> goal_tolerance = {xy_goal_tolerance_, xy_goal_tolerance_, yaw_goal_tolerance_};
     std::array<double,3> current_odom = {odom_x, odom_y, odom_a};
     std::array<double,3> init_odom = {odom_x, odom_y, odom_a};
@@ -245,17 +258,30 @@ void MotionPrimitives::odom_callback(const nav_msgs::msg::Odometry::SharedPtr ms
         return angle;
     };
 
+    // Select the maximum speed based on the motion axis
+    double u_limit = axis == Move::Goal::THETA
+        ? max_angular_speed_
+        : max_linear_speed_;
+    
+    // Limit the PID output to the requested speed, if specified
+    u_limit = speed > 0.0 
+        ? std::min(speed, u_limit) 
+        : u_limit;
+
+    strategy_.type = control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION;
+
     // Set gains before execute PID control
     control_toolbox::Pid::Gains gains(
       kp_, ki_, kd_,
-      0.0, 0.0,
-      control_toolbox::AntiWindupStrategy::CONDITIONAL_INTEGRATION);
+      u_limit, -u_limit,
+      strategy_);
 
     // Apply new gains to the PID controller
     pid_->set_gains(gains);
+    pid_->reset();
     
     // Print current gains
-    RCLCPP_INFO(get_logger(), "Executing PID control with kp: %2.f ki: %2.f kd: %2.f",
+    RCLCPP_INFO(get_logger(), "Executing PID control with kp: %.2f ki: %.2f kd: %.2f",
       pid_->get_gains().p_gain_, pid_->get_gains().i_gain_, pid_->get_gains().d_gain_);
 
     // Reaching time when robot is inside goal tolerance
@@ -297,12 +323,14 @@ void MotionPrimitives::odom_callback(const nav_msgs::msg::Odometry::SharedPtr ms
       error = setpoint - input;
       command[axis] = pid_->compute_command(error, dt);
 
-      publish_cmd_vel(
-        command[Move::Goal::X],
-        command[Move::Goal::Y],
-        command[Move::Goal::THETA]);
+      command_limited[axis] = apply_command_limit(command[axis], error, axis);
 
-      publish_state(axis, setpoint, input, command[axis]);
+      publish_cmd_vel(
+        command_limited[Move::Goal::X],
+        command_limited[Move::Goal::Y],
+        command_limited[Move::Goal::THETA]);
+
+      publish_state(axis, setpoint, input, command_limited[axis]);
 
       // Monitoring
       feedback->remained = error;
@@ -343,6 +371,23 @@ double MotionPrimitives::pid_control(double error){
   return output;
 }
 
+double MotionPrimitives::apply_command_limit(
+    double command, double error, uint8_t axis)
+{
+  const bool angular = axis == Move::Goal::THETA;
+
+  const double tolerance = angular ? yaw_goal_tolerance_ : xy_goal_tolerance_;
+  const double min_speed = angular ? min_angular_speed_ : min_linear_speed_;
+  const double max_speed = angular ? max_angular_speed_ : max_linear_speed_;
+
+  if (std::abs(error) < tolerance || command == 0.0)
+    return 0.0;
+
+  return std::copysign(
+    std::clamp(std::abs(command), min_speed, max_speed),
+    command);
+}
+
 void MotionPrimitives::publish_cmd_vel(float x, float y, float theta)
 {
 
@@ -380,6 +425,10 @@ MotionPrimitives::on_parameter_change(const std::vector<rclcpp::Parameter> & par
   {
     if (param.get_name() == "update_rate")
       update_rate_ = param.as_double();
+    if (param.get_name() == "max_linear_speed")
+      max_linear_speed_ = param.as_double();
+    if (param.get_name() == "min_linear_speed")
+      min_linear_speed_ = param.as_double();
     if (param.get_name() == "xy_goal_tolerance")
       xy_goal_tolerance_ = param.as_double();
     if (param.get_name() == "yaw_goal_tolerance")
